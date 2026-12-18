@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { ReactNode } from 'react';
+import type { SimulatedRepoState } from '../data/types';
 
 export type LastVisited = {
   moduleId: string;
@@ -7,10 +8,26 @@ export type LastVisited = {
   view: 'LESSON' | 'CHALLENGE';
 };
 
+export type SavedTerminalLine = {
+  id: number;
+  type: 'input' | 'output' | 'success' | 'error' | 'hint' | 'info' | 'system';
+  prompt?: string;
+  content: string;
+};
+
+export type SavedChallengeProgress = {
+  stepIndex: number;
+  isSuccess: boolean;
+  repoState: SimulatedRepoState;
+  history: SavedTerminalLine[];
+  commandHistory: string[];
+};
+
 export type ProgressState = {
   completedLessons: string[];
   completedModules: string[];
   lastVisited?: LastVisited;
+  challengeProgress: Record<string, SavedChallengeProgress>;
 };
 
 type ProgressContextType = {
@@ -19,6 +36,10 @@ type ProgressContextType = {
   markModuleComplete: (moduleId: string) => void;
   completeModule: (moduleId: string, lessonIds: string[]) => void;
   setLastVisited: (visited: LastVisited) => void;
+  saveChallengeProgress: (
+    challengeId: string,
+    state: SavedChallengeProgress
+  ) => void;
   resetProgress: () => void;
 };
 
@@ -27,7 +48,41 @@ const STORAGE_KEY = 'gitLearnProgress_v2';
 const EMPTY_PROGRESS: ProgressState = {
   completedLessons: [],
   completedModules: [],
+  challengeProgress: {},
 };
+
+const VALID_LINE_TYPES = new Set<SavedTerminalLine['type']>([
+  'input',
+  'output',
+  'success',
+  'error',
+  'hint',
+  'info',
+  'system',
+]);
+
+function isValidSavedChallenge(value: unknown): value is SavedChallengeProgress {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.stepIndex !== 'number' || typeof rec.isSuccess !== 'boolean') {
+    return false;
+  }
+  if (!Array.isArray(rec.history) || !Array.isArray(rec.commandHistory)) {
+    return false;
+  }
+  if (!rec.repoState || typeof rec.repoState !== 'object') {
+    return false;
+  }
+  const repo = rec.repoState as Record<string, unknown>;
+  if (!repo.graph || typeof repo.graph !== 'object') {
+    return false;
+  }
+  const graph = repo.graph as Record<string, unknown>;
+  if (!Array.isArray(graph.nodes) || !Array.isArray(graph.refs)) {
+    return false;
+  }
+  return true;
+}
 
 function loadInitialProgress(): ProgressState {
   try {
@@ -59,7 +114,40 @@ function loadInitialProgress(): ProgressState {
       }
     }
 
-    return { completedLessons, completedModules, lastVisited };
+    const challengeProgress: Record<string, SavedChallengeProgress> = {};
+    if (record.challengeProgress && typeof record.challengeProgress === 'object') {
+      for (const [key, val] of Object.entries(
+        record.challengeProgress as Record<string, unknown>
+      )) {
+        if (isValidSavedChallenge(val)) {
+          const validHistory = val.history.filter(
+            (line): line is SavedTerminalLine =>
+              Boolean(line) &&
+              typeof line === 'object' &&
+              typeof line.id === 'number' &&
+              typeof line.content === 'string' &&
+              VALID_LINE_TYPES.has(line.type)
+          );
+          const validCommands = val.commandHistory.filter(
+            (c): c is string => typeof c === 'string'
+          );
+          challengeProgress[key] = {
+            stepIndex: val.stepIndex,
+            isSuccess: val.isSuccess,
+            repoState: val.repoState,
+            history: validHistory,
+            commandHistory: validCommands,
+          };
+        }
+      }
+    }
+
+    return {
+      completedLessons,
+      completedModules,
+      lastVisited,
+      challengeProgress,
+    };
   } catch {
     return EMPTY_PROGRESS;
   }
@@ -78,25 +166,25 @@ export const ProgressProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [progress]);
 
-  const markLessonComplete = (lessonId: string) => {
+  const markLessonComplete = useCallback((lessonId: string) => {
     setProgress((prev) => ({
       ...prev,
       completedLessons: prev.completedLessons.includes(lessonId)
         ? prev.completedLessons
         : [...prev.completedLessons, lessonId],
     }));
-  };
+  }, []);
 
-  const markModuleComplete = (moduleId: string) => {
+  const markModuleComplete = useCallback((moduleId: string) => {
     setProgress((prev) => ({
       ...prev,
       completedModules: prev.completedModules.includes(moduleId)
         ? prev.completedModules
         : [...prev.completedModules, moduleId],
     }));
-  };
+  }, []);
 
-  const completeModule = (moduleId: string, lessonIds: string[]) => {
+  const completeModule = useCallback((moduleId: string, lessonIds: string[]) => {
     setProgress((prev) => {
       const nextModules = prev.completedModules.includes(moduleId)
         ? prev.completedModules
@@ -115,9 +203,9 @@ export const ProgressProvider = ({ children }: { children: ReactNode }) => {
         completedLessons: nextLessons,
       };
     });
-  };
+  }, []);
 
-  const setLastVisited = (visited: LastVisited) => {
+  const setLastVisited = useCallback((visited: LastVisited) => {
     setProgress((prev) => {
       if (
         prev.lastVisited?.moduleId === visited.moduleId &&
@@ -131,16 +219,29 @@ export const ProgressProvider = ({ children }: { children: ReactNode }) => {
         lastVisited: visited,
       };
     });
-  };
+  }, []);
 
-  const resetProgress = () => {
+  const saveChallengeProgress = useCallback(
+    (challengeId: string, state: SavedChallengeProgress) => {
+      setProgress((prev) => ({
+        ...prev,
+        challengeProgress: {
+          ...prev.challengeProgress,
+          [challengeId]: state,
+        },
+      }));
+    },
+    []
+  );
+
+  const resetProgress = useCallback(() => {
     setProgress(EMPTY_PROGRESS);
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
   return (
     <ProgressContext.Provider
@@ -150,6 +251,7 @@ export const ProgressProvider = ({ children }: { children: ReactNode }) => {
         markModuleComplete,
         completeModule,
         setLastVisited,
+        saveChallengeProgress,
         resetProgress,
       }}
     >

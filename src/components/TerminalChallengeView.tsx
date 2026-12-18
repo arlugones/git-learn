@@ -4,6 +4,11 @@ import {
   evaluateCommand,
   getAutocompleteSuggestions,
 } from '../engine/terminalEngine';
+import {
+  useProgress,
+  type SavedChallengeProgress,
+  type SavedTerminalLine,
+} from '../context/ProgressContext';
 import { CommitGraphView } from './CommitGraphView';
 import {
   Check,
@@ -18,18 +23,12 @@ import {
 interface Props {
   moduleTitle: string;
   challenge: TerminalChallenge;
+  isModuleCompleted: boolean;
   hasNextModule: boolean;
   onComplete: () => void;
   onNextModule?: () => void;
   onBack: () => void;
 }
-
-type TerminalLine = {
-  id: number;
-  type: 'input' | 'output' | 'success' | 'error' | 'hint' | 'info' | 'system';
-  prompt?: string;
-  content: string;
-};
 
 function formatPrompt(repoState: SimulatedRepoState): string {
   if (!repoState.initialized || !repoState.branch) {
@@ -38,7 +37,7 @@ function formatPrompt(repoState: SimulatedRepoState): string {
   return `${repoState.cwd} (${repoState.branch}) $`;
 }
 
-function cloneInitialState(initial: SimulatedRepoState): SimulatedRepoState {
+function cloneRepoState(initial: SimulatedRepoState): SimulatedRepoState {
   return {
     ...initial,
     branches: [...initial.branches],
@@ -64,49 +63,130 @@ function cloneInitialState(initial: SimulatedRepoState): SimulatedRepoState {
   };
 }
 
+function buildCompletedRepoState(
+  challenge: TerminalChallenge
+): SimulatedRepoState {
+  let state = cloneRepoState(challenge.initialState);
+  for (const step of challenge.steps) {
+    if (step.stateUpdate) {
+      state = cloneRepoState({
+        ...state,
+        ...step.stateUpdate,
+      });
+    }
+  }
+  return state;
+}
+
+function buildInitialSnapshot(
+  challenge: TerminalChallenge,
+  isModuleCompleted: boolean,
+  saved?: SavedChallengeProgress
+): SavedChallengeProgress {
+  if (saved) {
+    const clampedStep = Math.max(
+      0,
+      Math.min(saved.stepIndex, challenge.steps.length)
+    );
+    return {
+      stepIndex: clampedStep,
+      isSuccess: saved.isSuccess,
+      repoState: cloneRepoState(saved.repoState),
+      history: saved.history.map((line) => ({ ...line })),
+      commandHistory: [...saved.commandHistory],
+    };
+  }
+
+  if (isModuleCompleted) {
+    return {
+      stepIndex: challenge.steps.length,
+      isSuccess: true,
+      repoState: buildCompletedRepoState(challenge),
+      history: [
+        {
+          id: 0,
+          type: 'system',
+          content:
+            'Este reto ya fue completado. Puedes revisar el grafo resultante o pulsar "Repetir reto" para practicarlo de nuevo.',
+        },
+      ],
+      commandHistory: [],
+    };
+  }
+
+  return {
+    stepIndex: 0,
+    isSuccess: false,
+    repoState: cloneRepoState(challenge.initialState),
+    history: [
+      {
+        id: 0,
+        type: 'system',
+        content:
+          'Terminal Git lista. Escribe "help" para ver comandos disponibles o "hint" para recibir una pista.',
+      },
+    ],
+    commandHistory: [],
+  };
+}
+
 export const TerminalChallengeView: React.FC<Props> = ({
   moduleTitle,
   challenge,
+  isModuleCompleted,
   hasNextModule,
   onComplete,
   onNextModule,
   onBack,
 }) => {
-  const nextLineId = useRef(1);
+  const { progress, saveChallengeProgress } = useProgress();
+
+  const initialSnapshotRef = useRef<SavedChallengeProgress | null>(null);
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = buildInitialSnapshot(
+      challenge,
+      isModuleCompleted,
+      progress.challengeProgress[challenge.id]
+    );
+  }
+  const initialSnapshot = initialSnapshotRef.current;
+
+  const nextLineId = useRef(
+    Math.max(0, ...initialSnapshot.history.map((l) => l.id)) + 1
+  );
   const createLine = (
-    type: TerminalLine['type'],
+    type: SavedTerminalLine['type'],
     content: string,
     prompt?: string
-  ): TerminalLine => ({
+  ): SavedTerminalLine => ({
     id: nextLineId.current++,
     type,
     content,
     prompt,
   });
 
-  const [history, setHistory] = useState<TerminalLine[]>(() => [
-    {
-      id: 0,
-      type: 'system',
-      content:
-        'Terminal Git lista. Escribe "help" para ver comandos disponibles o "hint" para recibir una pista.',
-    },
-  ]);
-  const [input, setInput] = useState('');
-  const [commandHistory, setCommandHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState<number>(-1);
-  const [stepIndex, setStepIndex] = useState(0);
-  const [repoState, setRepoState] = useState<SimulatedRepoState>(() =>
-    cloneInitialState(challenge.initialState)
+  const [history, setHistory] = useState<SavedTerminalLine[]>(
+    initialSnapshot.history
   );
-  const [isSuccess, setIsSuccess] = useState(false);
+  const [input, setInput] = useState('');
+  const [commandHistory, setCommandHistory] = useState<string[]>(
+    initialSnapshot.commandHistory
+  );
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
+  const [stepIndex, setStepIndex] = useState(initialSnapshot.stepIndex);
+  const [repoState, setRepoState] = useState<SimulatedRepoState>(
+    initialSnapshot.repoState
+  );
+  const [isSuccess, setIsSuccess] = useState(initialSnapshot.isSuccess);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    if (!initialSnapshot.isSuccess) {
+      inputRef.current?.focus();
+    }
+  }, [initialSnapshot.isSuccess]);
 
   useEffect(() => {
     if (bodyRef.current) {
@@ -114,27 +194,43 @@ export const TerminalChallengeView: React.FC<Props> = ({
     }
   }, [history, isSuccess]);
 
-  const appendLines = (lines: TerminalLine[]) => {
-    setHistory((prev) => [...prev, ...lines]);
+  const persistSnapshot = (snapshot: SavedChallengeProgress) => {
+    saveChallengeProgress(challenge.id, snapshot);
   };
 
   const handleResetChallenge = () => {
-    setRepoState(cloneInitialState(challenge.initialState));
-    setStepIndex(0);
-    setIsSuccess(false);
-    setInput('');
-    setHistoryIndex(-1);
-    setHistory([
+    const freshRepo = cloneRepoState(challenge.initialState);
+    const freshHistory = [
       createLine(
         'system',
         'Reto reiniciado. Escribe tus comandos Git o "hint" para ver la pista del paso 1.'
       ),
-    ]);
+    ];
+    setRepoState(freshRepo);
+    setStepIndex(0);
+    setIsSuccess(false);
+    setInput('');
+    setHistoryIndex(-1);
+    setHistory(freshHistory);
+    persistSnapshot({
+      stepIndex: 0,
+      isSuccess: false,
+      repoState: freshRepo,
+      history: freshHistory,
+      commandHistory,
+    });
     inputRef.current?.focus();
   };
 
   const handleClearTerminal = () => {
     setHistory([]);
+    persistSnapshot({
+      stepIndex,
+      isSuccess,
+      repoState,
+      history: [],
+      commandHistory,
+    });
     inputRef.current?.focus();
   };
 
@@ -143,7 +239,15 @@ export const TerminalChallengeView: React.FC<Props> = ({
     const message = currentStep
       ? `Pista (paso ${stepIndex + 1}/${challenge.steps.length}): ${currentStep.hint}`
       : 'Ya completaste todos los pasos del reto.';
-    appendLines([createLine('hint', message)]);
+    const nextHistory = [...history, createLine('hint', message)];
+    setHistory(nextHistory);
+    persistSnapshot({
+      stepIndex,
+      isSuccess,
+      repoState,
+      history: nextHistory,
+      commandHistory,
+    });
     inputRef.current?.focus();
   };
 
@@ -181,9 +285,11 @@ export const TerminalChallengeView: React.FC<Props> = ({
       if (suggestions.length === 1) {
         setInput(suggestions[0]);
       } else if (suggestions.length > 1) {
-        appendLines([
+        const nextHistory = [
+          ...history,
           createLine('info', `Sugerencias: ${suggestions.slice(0, 6).join('   ')}`),
-        ]);
+        ];
+        setHistory(nextHistory);
       }
       return;
     }
@@ -192,7 +298,8 @@ export const TerminalChallengeView: React.FC<Props> = ({
       const command = input.trim();
       if (!command) return;
 
-      setCommandHistory((prev) => [...prev, command]);
+      const nextCommandHistory = [...commandHistory, command];
+      setCommandHistory(nextCommandHistory);
       setHistoryIndex(-1);
       setInput('');
 
@@ -201,21 +308,38 @@ export const TerminalChallengeView: React.FC<Props> = ({
 
       if (result.kind === 'clear') {
         setHistory([]);
+        persistSnapshot({
+          stepIndex,
+          isSuccess,
+          repoState,
+          history: [],
+          commandHistory: nextCommandHistory,
+        });
         return;
       }
 
       const inputLine = createLine('input', command, promptLabel);
-      let outputType: TerminalLine['type'] = 'output';
+      let outputType: SavedTerminalLine['type'] = 'output';
       if (result.kind === 'challenge_complete') outputType = 'success';
       else if (result.kind === 'error') outputType = 'error';
       else if (result.kind === 'hint') outputType = 'hint';
       else if (result.kind === 'info') outputType = 'info';
 
       const outputLine = createLine(outputType, result.output);
-      appendLines([inputLine, outputLine]);
+      const nextHistory = [...history, inputLine, outputLine];
+      const nextIsSuccess = isSuccess || result.kind === 'challenge_complete';
 
+      setHistory(nextHistory);
       setStepIndex(result.nextStepIndex);
       setRepoState(result.nextRepoState);
+
+      persistSnapshot({
+        stepIndex: result.nextStepIndex,
+        isSuccess: nextIsSuccess,
+        repoState: result.nextRepoState,
+        history: nextHistory,
+        commandHistory: nextCommandHistory,
+      });
 
       if (result.kind === 'challenge_complete' && !isSuccess) {
         setIsSuccess(true);

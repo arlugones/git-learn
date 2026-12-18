@@ -397,6 +397,7 @@ function AppContent() {
               key={mod.challenge.id}
               moduleTitle={mod.title}
               challenge={mod.challenge}
+              isModuleCompleted={progress.completedModules.includes(mod.id)}
               hasNextModule={Boolean(nextMod)}
               onComplete={() => handleChallengeComplete(mod.id)}
               onNextModule={
