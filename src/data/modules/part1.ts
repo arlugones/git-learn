@@ -586,71 +586,135 @@ Para resolverlo:
     id: 'module-3',
     title: '3. Deshacer Cambios y Red de Seguridad',
     description:
-      'Aprende a corregir errores desde el primer día con restore, amend, stash, reset, revert y el salvavidas reflog.',
+      'Aprende a corregir errores paso a paso: desde descartar un archivo editado hasta rescatar commits perdidos.',
     lessons: [
       {
         id: 'm3-l1',
-        title: 'Corregir sin miedo: restore y commit --amend',
-        content: `¿Editaste un archivo y quieres descartar los cambios locales, o metiste un archivo por error al staging? Usa \`git restore\` (el reemplazo claro y moderno de los viejos usos de \`checkout\`):
+        title: 'Antes del commit: deshacer con git restore',
+        content: `Si todavía **no has hecho commit**, deshacer cambios es directo y se conecta con las zonas del Módulo 1: tu **Working Directory** (lo que editas) y tu **Staging Area** (lo que preparaste con \`git add\`).
+
+### Caso 1: Metí un archivo al Staging por error
+
+Por ejemplo, ejecutaste \`git add .\` y sin querer incluiste \`.env\`. Quieres sacarlo de la foto, pero **sin borrar** tus cambios del archivo:
 
 \`\`\`bash
-$ git restore app.ts             # descarta cambios en Working Directory (¡no reversible!)
-$ git restore --staged .env      # saca .env del Staging Area sin perder tus edits en disco
+$ git restore --staged .env
 \`\`\`
 
-Si acabas de hacer un commit y notaste un typo en el mensaje o olvidaste incluir un archivo pequeño:
+El archivo vuelve a estar solo en tu Working Directory, intacto en disco.
+
+### Caso 2: Arruiné un archivo y quiero empezar de cero
+
+Editaste \`app.ts\`, probaste algo que no funcionó y quieres devolver ese archivo exactamente al estado del último commit:
+
+\`\`\`bash
+$ git restore app.ts
+\`\`\`
+
+\`\`\`bash
+Staging Area  ──(git restore --staged .env)──▶  Working Directory (conserva tus edits)
+Working Dir   ──(git restore app.ts)─────────▶  Último commit     (descarta tus edits)
+\`\`\`
+
+> **Regla de Oro:** \`git restore app.ts\` borra tus ediciones no guardadas en disco y **no se puede deshacer**. Úsalo solo cuando estés seguro de descartar esos cambios.`,
+      },
+      {
+        id: 'm3-l2',
+        title: 'Guardar sin hacer commit: git stash',
+        content: `Imagina que estás programando un formulario a medias y un compañero te pide revisar otra rama con urgencia. Todavía no quieres hacer un commit incompleto solo para cambiar de rama.
+
+Para eso existe **\`git stash\`**: funciona como un **cajón temporal** (una pila donde lo último que guardas es lo primero que sale).
+
+### Flujo real en 3 pasos
+
+1. Guardas tu trabajo pendiente y dejas tu directorio limpio:
+
+\`\`\`bash
+$ git stash push -m "avance formulario"
+Saved working directory and index state On feat/ui: avance formulario
+\`\`\`
+
+2. Cambias a la otra rama, revisas o arreglas lo urgente y vuelves a tu rama.
+3. Sacas tus cambios del cajón para seguir donde los dejaste:
+
+\`\`\`bash
+$ git stash pop
+\`\`\`
+
+### Comandos útiles del cajón
+
+- \`git stash list\`: muestra todo lo que tienes guardado en el cajón (\`stash@{0}\`, \`stash@{1}\`...).
+- \`git stash pop\`: aplica el último stash y **lo saca** de la lista.
+- \`git stash apply\`: aplica los cambios pero **mantiene una copia** guardada en el stash.
+- \`git stash drop\`: elimina el último stash sin aplicarlo.`,
+      },
+      {
+        id: 'm3-l3',
+        title: 'Corregir o deshacer commits locales (--amend y reset)',
+        content: `Cuando el error **ya quedó guardado en un commit** (pero todavía está solo en tu computadora), tienes dos herramientas según qué quieras corregir.
+
+Antes, un atajo que usarás mucho: **\`HEAD\`** es el commit donde estás parado ahora, así que **\`HEAD~1\`** significa simplemente **"un commit atrás"**.
+
+### Opción rápida: corregir el último commit (--amend)
+
+¿Hiciste commit con un error en el mensaje o olvidaste añadir un archivo pequeño? Enmiéndalo sin crear otro commit extra:
 
 \`\`\`bash
 $ git add archivo-olvidado.ts
 $ git commit --amend -m "feat: agregar validación completa"
 \`\`\`
 
-> **Regla de Oro:** \`git commit --amend\` **reemplaza** el último commit generando un hash nuevo. Úsalo solo si ese commit todavía es local y no lo has subido con \`push\`.`,
-      },
-      {
-        id: 'm3-l2',
-        title: 'Guardado Temporal con git stash',
-        content: `Estás a mitad de una feature con archivos a medio terminar y te piden revisar otra rama urgente. En lugar de hacer un commit sucio como \`WIP\`, guarda tus cambios en el **stash** (una pila temporal):
+### Retroceder commits con git reset
+
+\`git reset\` mueve tu rama hacia atrás (por ejemplo a \`HEAD~1\`). Elige uno de sus tres modos según qué quieras conservar:
+
+- **\`--soft\` (el más suave):** deshace el commit, pero deja tus archivos **listos en Staging** para volver a hacer commit al instante.
+- **\`--mixed\` (el modo por defecto):** deshace el commit y saca los cambios al **Working Directory** (tu código sigue en disco para editarlo).
+- **\`--hard\` (borrón total):** deshace el commit **y borra los cambios** del Staging y de tu disco.
 
 \`\`\`bash
-$ git stash push -m "avance formulario"
-Saved working directory and index state On feat/ui: avance formulario
-
-$ git stash list
-stash@{0}: On feat/ui: avance formulario
-
-$ git stash pop    # aplica el último stash y lo saca de la pila
+git reset --soft  HEAD~1  ──▶  Retrocede rama · Código queda en Staging
+git reset --mixed HEAD~1  ──▶  Retrocede rama · Código queda en disco (Working Dir)
+git reset --hard  HEAD~1  ──▶  Retrocede rama · Borra los cambios del disco
 \`\`\`
 
-- \`git stash pop\`: restaura los cambios y elimina la entrada del stash.
-- \`git stash apply\`: restaura los cambios pero conserva una copia en el stash.
-- \`git stash drop\`: borra el último stash sin aplicarlo.`,
-      },
-      {
-        id: 'm3-l3',
-        title: 'Reset (--soft, --mixed, --hard) vs Revert',
-        content: `Cuando quieres deshacer commits completos debes elegir según si el historial es **local** o **compartido**:
-
-| Comando | Mueve rama / HEAD | Modifica Staging | Modifica Disco | ¿Seguro tras push? |
-| :--- | :---: | :---: | :---: | :---: |
-| \`git reset --soft HEAD~1\` | Sí | No (conserva cambios staged) | No | No |
-| \`git reset --mixed HEAD~1\` | Sí | Sí (los saca a Working Dir) | No | No |
-| \`git reset --hard HEAD~1\` | Sí | Sí (limpia) | **Sí (borra cambios)** | No |
-| \`git revert <hash>\` | Avanza +1 commit | — | Revierte ese commit | **Sí** |
-
-\`\`\`bash
-$ git revert a1b2c3d   # crea un nuevo commit inverso sin borrar historia
-$ git reset --hard HEAD~1   # retrocede la rama y borra cambios locales
-\`\`\`
-
-> **Regla de Oro:** En ramas públicas (\`main\`, \`develop\`) usa siempre \`git revert\`. Reserva \`git reset --hard\` para limpiar trabajo estrictamente local.`,
+> **Regla de Oro:** Tanto \`--amend\` como \`reset\` reescriben el pasado. Úsalos únicamente con commits que todavía viven solo en tu PC.`,
       },
       {
         id: 'm3-l4',
-        title: 'El Salvavidas Definitivo: git reflog',
-        content: `¿Hiciste un \`git reset --hard\` por accidente y sientes que perdiste horas de trabajo? Respira: Git casi nunca borra commits confirmados al instante.
+        title: 'Deshacer sin borrar historia: git revert',
+        content: `¿Qué pasa si descubres un fallo en un commit que **ya compartiste con tu equipo** (por ejemplo en \`main\`, como veremos en el Módulo 4)?
 
-**\`git reflog\`** registra cada movimiento de \`HEAD\` en tu máquina (commits, resets, rebases, checkouts) durante al menos 30 a 90 días:
+Si borras ese commit con \`git reset\`, el historial de tu computadora dejará de coincidir con el del resto del equipo y provocará conflictos al sincronizar.
+
+Para esos casos existe **\`git revert <hash>\`**: en lugar de borrar el pasado, crea un **commit nuevo** que aplica exactamente los cambios opuestos para anular el error.
+
+\`\`\`bash
+$ git revert a1b2c3d
+[main e8d9f01] Revert "feat: cambiar tarifa"
+\`\`\`
+
+### Reset vs Revert de un vistazo
+
+\`\`\`bash
+Historial inicial:     A ── B ── C (main)
+
+Con git reset --hard:  A ── B (main)          <-- C desaparece de la rama
+Con git revert C:      A ── B ── C ── C' (main) <-- C' anula a C sin borrar nada
+\`\`\`
+
+> **Regla práctica:** ¿El commit está solo en tu PC? Puedes usar \`git reset\`. ¿Ya lo subiste o lo tiene otra persona? Usa siempre \`git revert\`.`,
+      },
+      {
+        id: 'm3-l5',
+        title: 'Tu caja negra de emergencia: git reflog',
+        content: `Ejecutaste \`git reset --hard\` por error y ves que tu último commit desapareció de \`git log\`. Tranquilo: Git casi nunca destruye commits confirmados al instante.
+
+Mientras \`git log\` muestra la historia oficial de tu rama, **\`git reflog\`** funciona como la **caja negra de un avión**: anota localmente cada movimiento de \`HEAD\` en tu computadora (commits, resets, cambios de rama) durante unos 30 a 90 días.
+
+### Cómo rescatar un commit paso a paso
+
+1. Abre la caja negra y busca el hash del commit que creías perdido:
 
 \`\`\`bash
 $ git reflog
@@ -659,13 +723,15 @@ f9e8d7c HEAD@{1}: commit: WIP: experimento roto
 2b3c4d5 HEAD@{2}: commit: feat: versión estable
 \`\`\`
 
-¿Ves ese \`f9e8d7c\`? Aunque ya no salga en \`git log\`, sigue en la base de datos de Git. Puedes rescatarlo al instante creando una rama ahí o volviendo con:
+2. Rescata ese hash \`f9e8d7c\` creando una rama nueva justo ahí:
 
 \`\`\`bash
 $ git switch -c rescate f9e8d7c
 \`\`\`
 
-> **Tip Pro:** \`reflog\` es local a tu computadora; no existe en el servidor remoto. Por eso un commit local sí puede salvarse con \`reflog\`, pero cambios que nunca pasaron por \`git commit\` no.`,
+Tu código vuelve a aparecer entero en la rama \`rescate\`.
+
+> **Importante:** \`reflog\` solo puede salvar **commits que ya confirmaste alguna vez** con \`git commit\`, y existe únicamente en tu máquina local (no en el servidor remoto).`,
       },
     ],
     challenge: {
