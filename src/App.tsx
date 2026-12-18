@@ -26,17 +26,11 @@ function parseHashRoute(hash: string): RouteState {
   }
 
   if (parts[0] === 'module' && parts[1]) {
-    const mod = courseData.find((m) => m.id === parts[1]);
-    if (!mod) return { view: 'HOME', moduleId: null, lessonId: null };
-
     if (parts[2] === 'challenge') {
-      return { view: 'CHALLENGE', moduleId: mod.id, lessonId: null };
+      return { view: 'CHALLENGE', moduleId: parts[1], lessonId: null };
     }
     if (parts[2] === 'lesson' && parts[3]) {
-      const lesson = mod.lessons.find((l) => l.id === parts[3]);
-      if (lesson) {
-        return { view: 'LESSON', moduleId: mod.id, lessonId: lesson.id };
-      }
+      return { view: 'LESSON', moduleId: parts[1], lessonId: parts[3] };
     }
   }
 
@@ -80,7 +74,17 @@ function AppContent() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setRoute(parseHashRoute(window.location.hash));
+      const next = parseHashRoute(window.location.hash);
+      setRoute((prev) => {
+        if (
+          prev.view === next.view &&
+          prev.moduleId === next.moduleId &&
+          prev.lessonId === next.lessonId
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -198,135 +202,137 @@ function AppContent() {
     courseData.length
   );
 
-  const renderContent = () => {
-    if (route.view === 'HOME') {
-      return (
-        <div className="workspace-home">
-          <main className="home-main">
-            <div className="home-heading">
-              <h1>Aprende Git desde la terminal</h1>
-              <p className="home-subtitle">
-                Ocho módulos técnicos con retos interactivos y grafo de commits
-                en tiempo real.
-              </p>
-            </div>
+  const renderHome = () => (
+    <div className="workspace-home">
+      <main className="home-main">
+        <div className="home-heading">
+          <h1>Aprende Git desde la terminal</h1>
+          <p className="home-subtitle">
+            Ocho módulos técnicos con retos interactivos y grafo de commits
+            en tiempo real.
+          </p>
+        </div>
 
-            <ModuleList
-              onSelectLesson={handleSelectLesson}
-              onSelectChallenge={handleSelectChallenge}
+        <ModuleList
+          onSelectLesson={handleSelectLesson}
+          onSelectChallenge={handleSelectChallenge}
+        />
+      </main>
+
+      <aside className="home-sidebar" aria-label="Resumen de progreso">
+        <div className="sidebar-panel">
+          <h2>Tu progreso</h2>
+
+          <div className="sidebar-rank-row">
+            <span className="sidebar-rank-title">
+              Nivel {gamification.rank.level}: {gamification.rank.title}
+            </span>
+            <span className="sidebar-xp tabular-nums">
+              {gamification.xp} / {gamification.maxXp} XP
+            </span>
+          </div>
+
+          <div className="progress-bar-track progress-bar-lg">
+            <div
+              className={`progress-bar-fill ${lessonsPct === 100 ? 'complete' : ''}`}
+              style={{ width: `${lessonsPct}%` }}
             />
-          </main>
+          </div>
 
-          <aside className="home-sidebar" aria-label="Resumen de progreso">
-            <div className="sidebar-panel">
-              <h2>Tu progreso</h2>
+          <div className="sidebar-metrics tabular-nums">
+            <div className="sidebar-metric-item">
+              <span className="sidebar-metric-label">Módulos</span>
+              <span className="sidebar-metric-value">
+                {completedModulesCount} / {courseData.length}
+              </span>
+            </div>
+            <div className="sidebar-metric-item">
+              <span className="sidebar-metric-label">Lecciones</span>
+              <span className="sidebar-metric-value">
+                {completedLessonsCount} / {totalLessons} ({lessonsPct}%)
+              </span>
+            </div>
+          </div>
 
-              <div className="sidebar-rank-row">
-                <span className="sidebar-rank-title">
-                  Nivel {gamification.rank.level}: {gamification.rank.title}
-                </span>
-                <span className="sidebar-xp tabular-nums">
-                  {gamification.xp} / {gamification.maxXp} XP
-                </span>
-              </div>
+          <p className="sidebar-tagline">
+            {gamification.rank.tagline}
+            {gamification.rank.modulesToNext !== null &&
+              ` Te ${gamification.rank.modulesToNext === 1 ? 'falta 1 módulo' : `faltan ${gamification.rank.modulesToNext} módulos`} para subir de rango.`}
+          </p>
 
-              <div className="progress-bar-track progress-bar-lg">
-                <div
-                  className={`progress-bar-fill ${lessonsPct === 100 ? 'complete' : ''}`}
-                  style={{ width: `${lessonsPct}%` }}
-                />
-              </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={handleContinue}
+          >
+            <span>
+              {hasAnyProgress ? 'Continuar aprendiendo' : 'Empezar curso'}
+            </span>
+            <ArrowRight size={17} />
+          </button>
 
-              <div className="sidebar-metrics tabular-nums">
-                <div className="sidebar-metric-item">
-                  <span className="sidebar-metric-label">Módulos</span>
-                  <span className="sidebar-metric-value">
-                    {completedModulesCount} / {courseData.length}
-                  </span>
-                </div>
-                <div className="sidebar-metric-item">
-                  <span className="sidebar-metric-label">Lecciones</span>
-                  <span className="sidebar-metric-value">
-                    {completedLessonsCount} / {totalLessons} ({lessonsPct}%)
-                  </span>
-                </div>
-              </div>
+          <div className="sidebar-secondary-links">
+            <button
+              type="button"
+              className="text-link-btn"
+              onClick={() =>
+                navigate({
+                  view: 'CHEATSHEET',
+                  moduleId: null,
+                  lessonId: null,
+                })
+              }
+            >
+              <span>
+                Arsenal Git ({unlockedCheatsheetCommands}/
+                {totalCheatsheetCommands} comandos)
+              </span>
+            </button>
 
-              <p className="sidebar-tagline">
-                {gamification.rank.tagline}
-                {gamification.rank.modulesToNext !== null &&
-                  ` Te ${gamification.rank.modulesToNext === 1 ? 'falta 1 módulo' : `faltan ${gamification.rank.modulesToNext} módulos`} para subir de rango.`}
-              </p>
-
+            {hasAnyProgress && !confirmReset && (
               <button
                 type="button"
-                className="btn btn-primary btn-full"
-                onClick={handleContinue}
+                className="text-link-btn text-link-muted"
+                onClick={() => setConfirmReset(true)}
               >
-                <span>
-                  {hasAnyProgress ? 'Continuar aprendiendo' : 'Empezar curso'}
-                </span>
-                <ArrowRight size={17} />
+                <RotateCcw size={14} />
+                <span>Reiniciar progreso</span>
               </button>
+            )}
 
-              <div className="sidebar-secondary-links">
-                <button
-                  type="button"
-                  className="text-link-btn"
-                  onClick={() =>
-                    navigate({
-                      view: 'CHEATSHEET',
-                      moduleId: null,
-                      lessonId: null,
-                    })
-                  }
-                >
-                  <span>
-                    Arsenal Git ({unlockedCheatsheetCommands}/
-                    {totalCheatsheetCommands} comandos)
-                  </span>
-                </button>
-
-                {hasAnyProgress && !confirmReset && (
+            {hasAnyProgress && confirmReset && (
+              <div className="reset-confirm-inline">
+                <span>¿Borrar todo tu progreso?</span>
+                <div className="reset-confirm-actions">
                   <button
                     type="button"
-                    className="text-link-btn text-link-muted"
-                    onClick={() => setConfirmReset(true)}
+                    className="btn btn-danger-sm"
+                    onClick={() => {
+                      resetProgress();
+                      setConfirmReset(false);
+                    }}
                   >
-                    <RotateCcw size={14} />
-                    <span>Reiniciar progreso</span>
+                    Sí, reiniciar
                   </button>
-                )}
-
-                {hasAnyProgress && confirmReset && (
-                  <div className="reset-confirm-inline">
-                    <span>¿Borrar todo tu progreso?</span>
-                    <div className="reset-confirm-actions">
-                      <button
-                        type="button"
-                        className="btn btn-danger-sm"
-                        onClick={() => {
-                          resetProgress();
-                          setConfirmReset(false);
-                        }}
-                      >
-                        Sí, reiniciar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        onClick={() => setConfirmReset(false)}
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
               </div>
-            </div>
-          </aside>
+            )}
+          </div>
         </div>
-      );
+      </aside>
+    </div>
+  );
+
+  const renderContent = () => {
+    if (route.view === 'HOME') {
+      return renderHome();
     }
 
     if (route.view === 'CHEATSHEET') {
@@ -421,11 +427,7 @@ function AppContent() {
       }
     }
 
-    return (
-      <main className="workspace-wide">
-        <p>Vista no encontrada.</p>
-      </main>
-    );
+    return renderHome();
   };
 
   return (
